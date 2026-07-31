@@ -1,0 +1,143 @@
+# UK Transport Real-Time Data Pipeline — Design Doc
+
+## 1. Goal
+
+A portfolio-grade data engineering project that ingests **live TfL (Transport for
+London)** data, lands it in Postgres, transforms it with **dbt**, and is
+orchestrated by **Airflow** — fully local, fully free, runnable via Docker
+Compose. Built to demonstrate a realistic modern ELT stack against a real UK
+public API rather than a static CSV/Kaggle dataset.
+
+## 2. Data Sources
+
+| Source | Endpoint(s) | Notes |
+|---|---|---|
+| TfL Unified API | `/Line/Mode/tube/Status` | Line-level disruption/status, updates continuously |
+| TfL Unified API | `/StopPoint/{id}/Arrivals` | Live predicted arrivals per station, refreshes ~every 30s |
+| TfL Unified API | `/StopPoint`, `/Line/{id}/Route` | Reference/dimension data (stations, lines) |
+| *(stretch)* National Rail Darwin (OpenLDBWS) | SOAP/JSON feed | National rail arrivals/departures, free registration |
+| *(stretch)* Open-Meteo | REST | Correlate disruptions with weather |
+
+TfL API is free; an API key (instant, free signup) raises the rate limit and
+is recommended even though some endpoints work keyless.
+
+## 3. Architecture
+
+```mermaid
+flowchart LR
+    A[TfL Unified API] -->|poll every 2-5 min| B[Python ingestion scripts]
+    B -->|raw JSONB + ingested_at| C[(Postgres: raw schema)]
+    C --> D[dbt staging models]
+    D --> E[dbt intermediate models]
+    E --> F[dbt marts: facts & dims]
+    F --> G[(Optional: Metabase dashboard)]
+    H[Airflow] -.orchestrates.-> B
+    H -.triggers.-> D
+```
+
+- **Orchestration:** Airflow (LocalExecutor) — one DAG polls the TfL API on a
+  schedule, a second DAG runs `dbt build` after ingestion lands new data.
+- **Storage/Warehouse:** Postgres, single instance, schema-separated
+  (`raw`, `staging` implicit via dbt, `marts`).
+- **Transformation:** dbt-postgres, standard staging → intermediate → marts
+  layering, with schema + custom tests.
+- **Everything runs in Docker Compose** — no cloud account required for v1.
+
+## 4. "Real-time" — honest framing
+
+We chose Airflow + Postgres, not Kafka, so this is **micro-batch, not true
+streaming**: ingestion polls every 1–5 minutes. That's a legitimate and common
+pattern in production analytics (most BI-facing "real-time" pipelines are
+micro-batch), and it matches TfL's own arrivals feed, which itself only
+updates ~every 30 seconds. The doc should describe it this way rather than
+oversell it — a Kafka-based upgrade path is noted below as Phase 6.
+
+## 5. Tech Stack
+
+- **Docker Compose**: `postgres`, `airflow-webserver`, `airflow-scheduler`,
+  `airflow-init`, dbt invoked from an Airflow container (or a dedicated
+  `dbt` service).
+- **Ingestion**: Python (`requests`), idempotent inserts keyed on
+  `(entity_id, ingested_at)`, raw payloads stored as JSONB for
+  schema-on-read flexibility.
+- **dbt models**:
+  - `staging`: `stg_tfl__arrivals`, `stg_tfl__line_status`, `stg_tfl__stop_points`
+  - `intermediate`: `int_arrivals_deduped`, `int_disruptions_daily`
+  - `marts`: `fct_arrivals`, `fct_disruptions`, `dim_stations`, `dim_lines`,
+    `mart_station_reliability`
+- **Testing**: dbt schema tests (`not_null`, `unique`, `relationships`,
+  `accepted_values`) + a singular test (e.g. arrival ETAs shouldn't be
+  materially in the past).
+- **Docs**: `dbt docs generate` + `dbt docs serve`.
+- **Optional BI**: Metabase container reading the `marts` schema.
+- **Optional CI**: GitHub Actions running `dbt build` + `sqlfluff` on PRs.
+
+## 6. Project Structure
+
+```
+uk-transport-pipeline/
+├── docker-compose.yml
+├── .env.example
+├── ingestion/
+│   ├── tfl_client.py
+│   ├── ingest_arrivals.py
+│   ├── ingest_line_status.py
+│   └── requirements.txt
+├── airflow/
+│   ├── dags/
+│   │   ├── ingest_tfl_realtime.py
+│   │   └── dbt_transform.py
+│   └── Dockerfile
+├── dbt/
+│   ├── dbt_project.yml
+│   ├── profiles.yml
+│   ├── models/
+│   │   ├── staging/
+│   │   ├── intermediate/
+│   │   └── marts/
+│   ├── tests/
+│   └── seeds/
+│       └── stations_reference.csv
+├── sql/init/            # raw schema DDL, run on Postgres container init
+└── README.md
+```
+
+## 7. Data Model (marts layer)
+
+| Table | Grain | Key columns |
+|---|---|---|
+| `dim_stations` | one row per station | `naptan_id`, `name`, `lat`, `lon`, `zone` |
+| `dim_lines` | one row per line | `line_id`, `name`, `mode` |
+| `fct_arrivals` | one row per predicted-arrival snapshot | `station_id`, `line_id`, `expected_arrival_ts`, `time_to_station_sec`, `ingested_at` |
+| `fct_disruptions` | one row per disruption event | `line_id`, `status_severity`, `reason`, `valid_from`, `valid_to` |
+| `mart_station_reliability` | daily rollup per line/station | delay proxy, disruption count — the "insight" table for a dashboard |
+
+## 8. Roadmap
+
+| Phase | Scope | Est. effort |
+|---|---|---|
+| 0 | Repo scaffold, `docker-compose up` (Postgres + Airflow), TfL API key | 0.5 day |
+| 1 | Ingestion scripts: arrivals + line status → raw JSONB | 1 day |
+| 2 | Airflow DAG polling every ~2 min, short backfill | 0.5 day |
+| 3 | dbt staging + intermediate + marts, schema tests | 1–1.5 days |
+| 4 | dbt docs + reliability/disruption analytics models | 0.5 day |
+| 5 *(stretch)* | Metabase dashboard, GitHub Actions CI, architecture README | 1 day |
+| 6 *(stretch/v2)* | Swap polling for Kafka streaming, add National Rail feed, deploy to cloud (e.g. free-tier Postgres on Neon/Supabase + a small VM for Airflow) | open-ended |
+
+## 9. Why this is a strong portfolio project
+
+- Real public UK API with genuine update cadence, not a static dataset.
+- Covers the full modern stack: ELT, orchestration, transformation-as-code,
+  testing, documentation.
+- UK/Europe-specific relevance if targeting data roles in that market.
+- Clear, credible extension path (Kafka, cloud warehouse) without
+  over-engineering v1.
+
+## 10. Open questions
+
+- Do you already have a TfL API key, or should Phase 0 include registering
+  one?
+- BI tool preference (Metabase vs Superset vs Postgres+SQL only), or decide
+  during Phase 5?
+- Should this be pushed to GitHub as we go (i.e. `git init` now), or stay
+  local until it's further along?

@@ -1,0 +1,15 @@
+# Project-local profile (not ~/.dbt/profiles.yml). Point dbt at it with:
+#   export DBT_PROFILES_DIR=$(pwd)/dbt
+# or pass --profiles-dir dbt on every command.
+uk_transport:
+  target: dev
+  outputs:
+    dev:
+      type: postgres
+      host: "{{ env_var('POSTGRES_HOST', 'localhost') }}"
+      user: "{{ env_var('POSTGRES_USER', 'tfl_admin') }}"
+      password: "{{ env_var('POSTGRES_PASSWORD', 'tfl_admin') }}"
+      port: 5432
+      dbname: "{{ env_var('POSTGRES_DB', 'tfl') }}"
+      schema: staging
+      threads: 4

@@ -1,9 +1,7 @@
 """Streamlit dashboard for the UK Transport (TfL) real-time pipeline.
 
-Reads directly from the `raw` landing tables. This is a stand-in reporting
-layer while the dbt staging/marts models (Phase 3) aren't built yet — once
-they exist, this should query the marts schema instead of parsing JSONB
-here.
+Reads from the dbt marts schema (clean, tested tables) rather than parsing
+raw JSONB — dbt owns transformation, this just visualizes the result.
 """
 from __future__ import annotations
 
@@ -24,43 +22,47 @@ def get_connection():
 
 
 @st.cache_data(ttl=30)
-def load_line_status() -> pd.DataFrame:
+def load_disruptions() -> pd.DataFrame:
     query = """
-        WITH latest AS (
-            SELECT DISTINCT ON (line_id) line_id, payload, ingested_at
-            FROM raw.tfl_line_status
-            ORDER BY line_id, ingested_at DESC
-        )
-        SELECT
-            latest.line_id,
-            latest.payload ->> 'name' AS line_name,
-            status ->> 'statusSeverityDescription' AS status,
-            status ->> 'reason' AS reason,
-            latest.ingested_at
-        FROM latest, jsonb_array_elements(latest.payload -> 'lineStatuses') AS status
-        ORDER BY latest.line_id;
+        select line_name, status_description, reason, ingested_at
+        from marts.fct_disruptions
+        order by line_name;
     """
     with get_connection() as conn:
         return pd.read_sql(query, conn)
 
 
 @st.cache_data(ttl=30)
+def load_line_count() -> int:
+    query = "select count(*) as n from marts.dim_lines;"
+    with get_connection() as conn:
+        return int(pd.read_sql(query, conn)["n"].iloc[0])
+
+
+@st.cache_data(ttl=30)
 def load_arrivals() -> pd.DataFrame:
     query = """
-        WITH latest AS (
-            SELECT DISTINCT ON (stop_point_id) stop_point_id, payload, ingested_at
-            FROM raw.tfl_arrivals
-            ORDER BY stop_point_id, ingested_at DESC
-        )
-        SELECT
-            elem ->> 'stationName' AS station,
-            elem ->> 'lineName' AS line,
-            elem ->> 'platformName' AS platform,
-            elem ->> 'destinationName' AS destination,
-            (elem ->> 'timeToStation')::int AS seconds_to_arrival,
-            latest.ingested_at
-        FROM latest, jsonb_array_elements(latest.payload) AS elem
-        ORDER BY seconds_to_arrival ASC;
+        select
+            station_name,
+            line_name,
+            destination_name,
+            platform_name,
+            seconds_to_arrival,
+            ingested_at
+        from marts.fct_arrivals
+        order by seconds_to_arrival asc;
+    """
+    with get_connection() as conn:
+        return pd.read_sql(query, conn)
+
+
+@st.cache_data(ttl=30)
+def load_reliability() -> pd.DataFrame:
+    query = """
+        select day, station_name, line_name, avg_seconds_to_arrival,
+               arrivals_tracked, disruption_count
+        from marts.mart_station_reliability
+        order by day desc, station_name;
     """
     with get_connection() as conn:
         return pd.read_sql(query, conn)
@@ -69,10 +71,10 @@ def load_arrivals() -> pd.DataFrame:
 @st.cache_data(ttl=30)
 def load_ingestion_history() -> pd.DataFrame:
     query = """
-        SELECT date_trunc('minute', ingested_at) AS minute, count(*) AS snapshots
-        FROM raw.tfl_arrivals
-        GROUP BY 1
-        ORDER BY 1;
+        select date_trunc('minute', ingested_at) as minute, count(*) as snapshots
+        from raw.tfl_arrivals
+        group by 1
+        order by 1;
     """
     with get_connection() as conn:
         return pd.read_sql(query, conn)
@@ -81,53 +83,66 @@ def load_ingestion_history() -> pd.DataFrame:
 st.title("UK Transport Live Dashboard")
 st.caption(
     "Live London Underground arrivals + line status, polled from the TfL "
-    "Unified API every 2 minutes. See the project README for the full "
-    "pipeline."
+    "Unified API every 2 minutes and modeled with dbt. See the project "
+    "README for the full pipeline."
 )
 
 if st.button("Refresh now"):
     st.cache_data.clear()
 
 try:
-    line_status = load_line_status()
+    disruptions = load_disruptions()
+    total_lines = load_line_count()
     arrivals = load_arrivals()
+    reliability = load_reliability()
     history = load_ingestion_history()
 except Exception as exc:
-    st.error(f"Could not read from Postgres: {exc}")
-    st.stop()
-
-if line_status.empty or arrivals.empty:
-    st.warning(
-        "No data yet — the ingestion DAG may not have run. See README for "
-        "how to trigger it."
+    st.error(
+        f"Could not read from the marts schema: {exc}\n\n"
+        "Has `dbt build` run yet? See README for how to trigger the "
+        "dbt_transform DAG."
     )
     st.stop()
 
-good_service = int((line_status["status"] == "Good Service").sum())
-disrupted = len(line_status) - good_service
+if arrivals.empty:
+    st.warning(
+        "No data yet — the ingestion + dbt DAGs may not have run. See "
+        "README for how to trigger them."
+    )
+    st.stop()
+
+disrupted = len(disruptions)
+good_service = max(total_lines - disrupted, 0)
 
 col1, col2, col3 = st.columns(3)
 col1.metric("Lines with good service", good_service)
 col2.metric("Lines with disruptions", disrupted)
 col3.metric("Arrival predictions tracked", len(arrivals))
 
-st.subheader("Line status")
+st.subheader("Current disruptions")
+if disruptions.empty:
+    st.success("No disruptions right now — good service across the network.")
+else:
+    st.dataframe(disruptions, use_container_width=True, hide_index=True)
+
+st.subheader("Next arrivals (soonest first)")
+stations = sorted(arrivals["station_name"].dropna().unique())
+station_filter = st.multiselect("Filter by station", stations)
+filtered = (
+    arrivals[arrivals["station_name"].isin(station_filter)] if station_filter else arrivals
+)
+filtered = filtered.assign(minutes_to_arrival=(filtered["seconds_to_arrival"] / 60).round(1))
 st.dataframe(
-    line_status[["line_name", "status", "reason", "ingested_at"]],
+    filtered[
+        ["station_name", "line_name", "destination_name", "platform_name", "minutes_to_arrival"]
+    ],
     use_container_width=True,
     hide_index=True,
 )
 
-st.subheader("Next arrivals (soonest first)")
-stations = sorted(arrivals["station"].dropna().unique())
-station_filter = st.multiselect("Filter by station", stations)
-filtered = arrivals[arrivals["station"].isin(station_filter)] if station_filter else arrivals
-filtered = filtered.assign(minutes_to_arrival=(filtered["seconds_to_arrival"] / 60).round(1))
-st.dataframe(
-    filtered[["station", "line", "destination", "platform", "minutes_to_arrival"]],
-    use_container_width=True,
-    hide_index=True,
-)
+st.subheader("Station reliability (dbt mart)")
+st.caption("Average predicted wait and disruption count, from `marts.mart_station_reliability`.")
+st.dataframe(reliability, use_container_width=True, hide_index=True)
 
 st.subheader("Ingestion activity (proof the pipeline is live)")
 st.line_chart(history.set_index("minute")["snapshots"])

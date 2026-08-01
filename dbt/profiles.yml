@@ -1,6 +1,11 @@
 # Project-local profile (not ~/.dbt/profiles.yml). Point dbt at it with:
 #   export DBT_PROFILES_DIR=$(pwd)/dbt
 # or pass --profiles-dir dbt on every command.
+#
+# POSTGRES_PORT default (5432) is correct when dbt runs inside the Docker
+# network (e.g. from Airflow, talking to the `postgres` service). Running
+# dbt from your host machine instead, against the published port, needs:
+#   export POSTGRES_PORT=5434 POSTGRES_HOST=localhost
 uk_transport:
   target: dev
   outputs:
@@ -9,7 +14,7 @@ uk_transport:
       host: "{{ env_var('POSTGRES_HOST', 'localhost') }}"
       user: "{{ env_var('POSTGRES_USER', 'tfl_admin') }}"
       password: "{{ env_var('POSTGRES_PASSWORD', 'tfl_admin') }}"
-      port: 5432
+      port: "{{ env_var('POSTGRES_PORT', '5432') | as_number }}"
       dbname: "{{ env_var('POSTGRES_DB', 'tfl') }}"
       schema: staging
       threads: 4

@@ -1,0 +1,44 @@
+version: 2
+
+models:
+  - name: stg_tfl__arrivals
+    description: One row per predicted arrival, flattened from the raw JSON snapshots.
+    columns:
+      - name: naptan_id
+        tests: [not_null]
+      - name: station_name
+        tests: [not_null]
+      - name: seconds_to_arrival
+        tests:
+          - not_null
+
+  - name: stg_tfl__line_status
+    description: One row per line-status entry, flattened from the raw JSON snapshots.
+    columns:
+      - name: line_id
+        tests: [not_null]
+      - name: status_description
+        tests:
+          - not_null
+          - accepted_values:
+              values:
+                - "Good Service"
+                - "Minor Delays"
+                - "Severe Delays"
+                - "Part Suspended"
+                - "Part Closure"
+                - "Planned Closure"
+                - "Service Closed"
+                - "Suspended"
+                - "Reduced Service"
+                - "Bus Service"
+                - "Not Running"
+                - "Special Service"
+                - "Change of frequency"
+                - "Diverted"
+                - "No Issues"
+                - "Information"
+                - "Exit Only"
+                - "Closed"
+              config:
+                severity: warn

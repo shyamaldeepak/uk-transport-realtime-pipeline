@@ -7,6 +7,11 @@ x-airflow-common-env: &airflow-common-env
   TFL_STOP_POINTS: ${TFL_STOP_POINTS:-}
   TFL_LINES: ${TFL_LINES:-}
   TFL_POSTGRES_DSN: postgresql://${POSTGRES_USER:-tfl_admin}:${POSTGRES_PASSWORD:-tfl_admin}@postgres:5432/${POSTGRES_DB:-tfl}
+  # Consumed by dbt/profiles.yml (env_var lookups) when dbt runs inside these containers.
+  POSTGRES_HOST: postgres
+  POSTGRES_USER: ${POSTGRES_USER:-tfl_admin}
+  POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-tfl_admin}
+  POSTGRES_DB: ${POSTGRES_DB:-tfl}
 
 services:
   postgres:
@@ -40,6 +45,7 @@ services:
     command: -c "airflow db migrate && (airflow users create --username admin --password admin --firstname Admin --lastname User --role Admin --email admin@example.com || true)"
     volumes:
       - ./airflow/dags:/opt/airflow/dags
+      - ./dbt:/opt/airflow/dbt
       - airflow_logs:/opt/airflow/logs
 
   airflow-webserver:
@@ -56,6 +62,7 @@ services:
     command: webserver
     volumes:
       - ./airflow/dags:/opt/airflow/dags
+      - ./dbt:/opt/airflow/dbt
       - airflow_logs:/opt/airflow/logs
     healthcheck:
       test: ["CMD", "curl", "--fail", "http://localhost:8080/health"]
@@ -75,6 +82,7 @@ services:
     command: scheduler
     volumes:
       - ./airflow/dags:/opt/airflow/dags
+      - ./dbt:/opt/airflow/dbt
       - airflow_logs:/opt/airflow/logs
 
   dashboard:
@@ -89,7 +97,8 @@ services:
     ports:
       - "8501:8501"
     healthcheck:
-      test: ["CMD", "curl", "--fail", "http://localhost:8501/_stcore/health"]
+      # slim image has no curl; urllib is stdlib so this needs no extra dependency
+      test: ["CMD", "python3", "-c", "import urllib.request; urllib.request.urlopen('http://localhost:8501/_stcore/health')"]
       interval: 30s
       timeout: 10s
       retries: 5

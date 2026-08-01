@@ -30,7 +30,7 @@ flowchart LR
     C --> D[dbt staging models]
     D --> E[dbt intermediate models]
     E --> F[dbt marts: facts & dims]
-    F --> G[(Optional: Metabase dashboard)]
+    F --> G[Streamlit dashboard]
     H[Airflow] -.orchestrates.-> B
     H -.triggers.-> D
 ```
@@ -42,6 +42,10 @@ flowchart LR
 - **Transformation:** dbt-postgres, standard staging → intermediate → marts
   layering, with schema + custom tests.
 - **Everything runs in Docker Compose** — no cloud account required for v1.
+- **Reporting:** Streamlit dashboard (`streamlit_app/`) — built ahead of
+  schedule (originally planned as a Phase 5 stretch item). It currently
+  queries the `raw` schema directly since the marts layer doesn't exist
+  yet; it should be pointed at `marts` once Phase 3 lands.
 
 ## 4. "Real-time" — honest framing
 
@@ -69,7 +73,7 @@ oversell it — a Kafka-based upgrade path is noted below as Phase 6.
   `accepted_values`) + a singular test (e.g. arrival ETAs shouldn't be
   materially in the past).
 - **Docs**: `dbt docs generate` + `dbt docs serve`.
-- **Optional BI**: Metabase container reading the `marts` schema.
+- **BI**: Streamlit (`streamlit_app/`) — done, see Reporting note above.
 - **Optional CI**: GitHub Actions running `dbt build` + `sqlfluff` on PRs.
 
 ## 6. Project Structure
@@ -99,6 +103,10 @@ uk-transport-pipeline/
 │   └── seeds/
 │       └── stations_reference.csv
 ├── sql/init/            # raw schema DDL, run on Postgres container init
+├── streamlit_app/
+│   ├── app.py
+│   ├── requirements.txt
+│   └── Dockerfile
 └── README.md
 ```
 
@@ -121,7 +129,7 @@ uk-transport-pipeline/
 | 2 | Airflow DAG polling every ~2 min, short backfill | 0.5 day |
 | 3 | dbt staging + intermediate + marts, schema tests | 1–1.5 days |
 | 4 | dbt docs + reliability/disruption analytics models | 0.5 day |
-| 5 *(stretch)* | Metabase dashboard, GitHub Actions CI, architecture README | 1 day |
+| 5 *(stretch)* | ~~Streamlit dashboard~~ (done, pulled forward — see `streamlit_app/`); remaining: GitHub Actions CI | 0.5 day |
 | 6 *(stretch/v2)* | Swap polling for Kafka streaming, add National Rail feed, deploy to cloud (e.g. free-tier Postgres on Neon/Supabase + a small VM for Airflow) | open-ended |
 
 ## 9. Why this is a strong portfolio project
@@ -137,7 +145,3 @@ uk-transport-pipeline/
 
 - Do you already have a TfL API key, or should Phase 0 include registering
   one?
-- BI tool preference (Metabase vs Superset vs Postgres+SQL only), or decide
-  during Phase 5?
-- Should this be pushed to GitHub as we go (i.e. `git init` now), or stay
-  local until it's further along?

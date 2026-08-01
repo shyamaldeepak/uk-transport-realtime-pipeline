@@ -77,6 +77,23 @@ services:
       - ./airflow/dags:/opt/airflow/dags
       - airflow_logs:/opt/airflow/logs
 
+  dashboard:
+    build:
+      context: ./streamlit_app
+    container_name: tfl_dashboard
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      TFL_POSTGRES_DSN: postgresql://${POSTGRES_USER:-tfl_admin}:${POSTGRES_PASSWORD:-tfl_admin}@postgres:5432/${POSTGRES_DB:-tfl}
+    ports:
+      - "8501:8501"
+    healthcheck:
+      test: ["CMD", "curl", "--fail", "http://localhost:8501/_stcore/health"]
+      interval: 30s
+      timeout: 10s
+      retries: 5
+
 volumes:
   postgres_data:
   airflow_logs:

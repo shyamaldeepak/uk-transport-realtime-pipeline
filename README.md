@@ -17,18 +17,19 @@ built end-to-end and running.
 1. Every 2 minutes, a scheduled job asks TfL's API for live arrivals and
    line status across major Underground stations/lines.
 2. The response is saved to a database exactly as received, timestamped.
-3. dbt (a transformation tool) will clean and structure that raw data into
-   reliable, well-tested tables *(next phase — see Project status below)*.
-4. A live dashboard (Streamlit) queries the data so anyone can see it
-   without writing SQL.
+3. Every 10 minutes, dbt (a transformation tool) cleans and structures
+   that raw data into reliable, tested tables — 26 automated checks run
+   on every pass.
+4. A live dashboard (Streamlit) queries those clean tables so anyone can
+   see the result without writing SQL.
 
 ```mermaid
 flowchart LR
     A[TfL Live API] -->|every 2 min| B[Scheduled job — Airflow]
-    B --> C[(Database — Postgres)]
-    C --> D[dbt: clean & structure]
-    C --> F[Streamlit dashboard]
-    D --> E[Ready-to-use tables]
+    B --> C[(Postgres — raw)]
+    C -->|every 10 min| D[dbt: clean, structure, test]
+    D --> E[(Postgres — marts)]
+    E --> F[Streamlit dashboard]
 ```
 
 ## Project status
@@ -37,8 +38,8 @@ flowchart LR
 |---|---|---|
 | Infrastructure | Postgres + Airflow, fully containerized | Done |
 | Data collection | Live arrivals + line status, running every 2 min | Done — verified against real TfL data |
-| Data modeling | dbt transformation layer (raw → clean tables) | Not started |
-| Reporting | Streamlit dashboard | Done — currently reads raw tables directly; will switch to dbt marts once those exist |
+| Data modeling | dbt transformation layer (raw → clean tables) | Done — 26 tests passing, runs every 10 min |
+| Reporting | Streamlit dashboard | Done — reads the dbt marts |
 
 Full technical architecture and roadmap: [DESIGN.md](DESIGN.md).
 
@@ -75,34 +76,38 @@ uk-transport-realtime-pipeline/
 │   ├── ingest_line_status.py        line status      → raw.tfl_line_status
 │   └── db.py                        shared Postgres connection helper
 │
-├── airflow/                     SCHEDULE — runs ingestion every 2 min
-│   ├── Dockerfile                   Airflow image + ingestion dependencies
+├── airflow/                     SCHEDULE — runs ingestion + dbt automatically
+│   ├── Dockerfile                   Airflow image + ingestion/dbt dependencies
 │   └── dags/
-│       └── ingest_tfl_realtime.py   the schedule itself
+│       ├── ingest_tfl_realtime.py   polls TfL, every 2 min
+│       └── dbt_transform.py         runs `dbt build`, every 10 min
 │
 ├── sql/init/                    STORE — runs once, when Postgres first starts
 │   ├── 00_create_airflow_db.sql     Airflow's own metadata database
 │   └── 01_raw_schema.sql            `raw` schema — where TfL data lands
 │
-├── dbt/                         TRANSFORM — raw data → clean tables
+├── dbt/                         TRANSFORM — raw data → clean, tested tables
 │   ├── dbt_project.yml              dbt project config
 │   ├── profiles.yml                 how dbt connects to Postgres
-│   ├── seeds/stations_reference.csv reference station list
+│   ├── seeds/stations_reference.csv reference station list → dim_stations
+│   ├── macros/                      shared dbt macros (schema naming)
+│   ├── tests/                       custom (singular) data tests
 │   └── models/
-│       ├── staging/                 (empty — next phase)
-│       ├── intermediate/            (empty — next phase)
-│       └── marts/                   (empty — next phase)
+│       ├── staging/                 flatten raw JSON, light typing
+│       ├── intermediate/            dedupe to latest snapshot per station/line
+│       └── marts/                   dim_stations, dim_lines, fct_arrivals,
+│                                     fct_disruptions, mart_station_reliability
 │
 └── streamlit_app/               VISUALIZE — the live dashboard
-    ├── app.py                       reads Postgres, renders the UI
+    ├── app.py                       reads the dbt marts, renders the UI
     ├── requirements.txt             streamlit, pandas, psycopg2
     └── Dockerfile                   packages it for docker-compose
 ```
 
 One sentence to hold onto: *Airflow wakes ingestion up every 2 minutes,
-ingestion collects from TfL and stores it in Postgres via the `sql/`
-schema, dbt (next phase) will turn that raw data into clean tables, and
-Streamlit shows it live right now.*
+ingestion collects from TfL and stores it in Postgres, dbt turns that raw
+data into clean, tested tables every 10 minutes, and Streamlit shows the
+result live.*
 
 ---
 
@@ -118,17 +123,18 @@ Streamlit shows it live right now.*
    Postgres instances.
 4. Airflow UI: http://localhost:8081, login `admin` / `admin`. Non-default
    port to avoid clashing with other local services.
-5. In the Airflow UI (or CLI), unpause and trigger `ingest_tfl_realtime` —
-   it then runs automatically every 2 minutes.
-6. Dashboard: http://localhost:8501 — live arrivals, line status, and a
+5. In the Airflow UI (or CLI), unpause and trigger both DAGs:
+   `ingest_tfl_realtime` (every 2 min) and `dbt_transform` (every 10 min —
+   trigger it manually once at the start so you don't wait 10 minutes for
+   the dashboard to have data).
+6. Dashboard: http://localhost:8501 — live arrivals, disruptions, and a
    chart proving the pipeline is actually running. This is the page to
    show someone who doesn't want to read SQL.
-7. Check data is landing (optional, if you want to look yourself):
+7. Check data yourself (optional):
    ```sql
-   select count(*) from raw.tfl_arrivals;
-   select count(*) from raw.tfl_line_status;
-   select stop_point_id, ingested_at, jsonb_array_length(payload) as n
-     from raw.tfl_arrivals order by ingested_at desc limit 5;
+   select count(*) from raw.tfl_arrivals;              -- raw landing zone
+   select count(*) from marts.fct_arrivals;             -- after dbt
+   select * from marts.mart_station_reliability limit 5;
    ```
 8. Shut down: `docker compose down` (add `-v` to also wipe stored data).
 
@@ -154,9 +160,19 @@ python ingest_line_status.py
 
 Look up more station IDs via `https://api.tfl.gov.uk/StopPoint/Search/<name>`.
 
+### Run dbt manually, without Airflow
+
+```bash
+pip install dbt-core dbt-postgres
+cd dbt
+export POSTGRES_HOST=localhost POSTGRES_PORT=5434
+export POSTGRES_USER=tfl_admin POSTGRES_PASSWORD=tfl_admin POSTGRES_DB=tfl
+dbt build --profiles-dir .     # seed + run + test, all in one
+dbt docs generate --profiles-dir . && dbt docs serve --profiles-dir .
+```
+
 ### Next steps
 
-dbt staging → marts models aren't built yet — see
-[DESIGN.md § Roadmap](DESIGN.md#8-roadmap). Once `raw.tfl_arrivals` /
-`raw.tfl_line_status` have real data, the natural next step is writing
-`stg_tfl__arrivals` and `stg_tfl__line_status` against the JSONB payloads.
+The v1 roadmap is complete — see [DESIGN.md § Roadmap](DESIGN.md#8-roadmap)
+for the optional stretch goals (CI, Kafka-based streaming, cloud
+deployment) that were deliberately left out of this version.

@@ -43,9 +43,8 @@ flowchart LR
   layering, with schema + custom tests.
 - **Everything runs in Docker Compose** — no cloud account required for v1.
 - **Reporting:** Streamlit dashboard (`streamlit_app/`) — built ahead of
-  schedule (originally planned as a Phase 5 stretch item). It currently
-  queries the `raw` schema directly since the marts layer doesn't exist
-  yet; it should be pointed at `marts` once Phase 3 lands.
+  schedule (originally planned as a Phase 5 stretch item), now pointed at
+  the `marts` schema now that Phase 3 is done.
 
 ## 4. "Real-time" — honest framing
 
@@ -64,10 +63,11 @@ oversell it — a Kafka-based upgrade path is noted below as Phase 6.
 - **Ingestion**: Python (`requests`), idempotent inserts keyed on
   `(entity_id, ingested_at)`, raw payloads stored as JSONB for
   schema-on-read flexibility.
-- **dbt models**:
-  - `staging`: `stg_tfl__arrivals`, `stg_tfl__line_status`, `stg_tfl__stop_points`
-  - `intermediate`: `int_arrivals_deduped`, `int_disruptions_daily`
-  - `marts`: `fct_arrivals`, `fct_disruptions`, `dim_stations`, `dim_lines`,
+- **dbt models** (done — see Data Model below for grain/columns):
+  - `staging`: `stg_tfl__arrivals`, `stg_tfl__line_status`
+  - `intermediate`: `int_arrivals_latest`, `int_line_status_latest`
+    (each station/line's most recent poll only)
+  - `marts`: `dim_stations`, `dim_lines`, `fct_arrivals`, `fct_disruptions`,
     `mart_station_reliability`
 - **Testing**: dbt schema tests (`not_null`, `unique`, `relationships`,
   `accepted_values`) + a singular test (e.g. arrival ETAs shouldn't be
@@ -114,11 +114,15 @@ uk-transport-pipeline/
 
 | Table | Grain | Key columns |
 |---|---|---|
-| `dim_stations` | one row per station | `naptan_id`, `name`, `lat`, `lon`, `zone` |
-| `dim_lines` | one row per line | `line_id`, `name`, `mode` |
-| `fct_arrivals` | one row per predicted-arrival snapshot | `station_id`, `line_id`, `expected_arrival_ts`, `time_to_station_sec`, `ingested_at` |
-| `fct_disruptions` | one row per disruption event | `line_id`, `status_severity`, `reason`, `valid_from`, `valid_to` |
-| `mart_station_reliability` | daily rollup per line/station | delay proxy, disruption count — the "insight" table for a dashboard |
+| `dim_stations` | one row per station | `naptan_id`, `station_name`, `lat`, `lon`, `zone` (from the `stations_reference` seed) |
+| `dim_lines` | one row per line | `line_id`, `line_name`, `mode_name` |
+| `fct_arrivals` | one row per predicted arrival, from each station's latest poll | `station_id`, `line_id`, `destination_name`, `platform_name`, `seconds_to_arrival`, `expected_arrival_at`, `ingested_at` |
+| `fct_disruptions` | one row per line currently not in "Good Service" | `line_id`, `status_severity`, `status_description`, `reason`, `ingested_at` |
+| `mart_station_reliability` | daily rollup per station/line | `avg_seconds_to_arrival`, `arrivals_tracked`, `disruption_count` — the "insight" table for a dashboard |
+
+All 26 dbt tests (`not_null`, `unique`, `relationships`, `accepted_values`,
+plus one singular test asserting arrivals aren't materially in the past)
+pass against live data.
 
 ## 8. Roadmap
 
@@ -127,9 +131,9 @@ uk-transport-pipeline/
 | 0 | Repo scaffold, `docker-compose up` (Postgres + Airflow), TfL API key | 0.5 day |
 | 1 | Ingestion scripts: arrivals + line status → raw JSONB | 1 day |
 | 2 | Airflow DAG polling every ~2 min, short backfill | 0.5 day |
-| 3 | dbt staging + intermediate + marts, schema tests | 1–1.5 days |
-| 4 | dbt docs + reliability/disruption analytics models | 0.5 day |
-| 5 *(stretch)* | ~~Streamlit dashboard~~ (done, pulled forward — see `streamlit_app/`); remaining: GitHub Actions CI | 0.5 day |
+| 3 | dbt staging + intermediate + marts, schema tests — **done**, orchestrated by the `dbt_transform` DAG every 10 min | 1–1.5 days |
+| 4 | ~~dbt docs~~ (`dbt docs generate/serve` works, see README) + `mart_station_reliability` — **done** | 0.5 day |
+| 5 *(stretch)* | ~~Streamlit dashboard~~ (done, pulled forward, now reads `marts` — see `streamlit_app/`); remaining: GitHub Actions CI | 0.5 day |
 | 6 *(stretch/v2)* | Swap polling for Kafka streaming, add National Rail feed, deploy to cloud (e.g. free-tier Postgres on Neon/Supabase + a small VM for Airflow) | open-ended |
 
 ## 9. Why this is a strong portfolio project

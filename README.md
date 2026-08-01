@@ -1,5 +1,7 @@
 # Real-Time UK Transport Data Pipeline (TfL)
 
+[![CI](https://github.com/shyamaldeepak/uk-transport-realtime-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/shyamaldeepak/uk-transport-realtime-pipeline/actions/workflows/ci.yml)
+
 ## What this is
 
 This project automatically collects **live London Underground data** —

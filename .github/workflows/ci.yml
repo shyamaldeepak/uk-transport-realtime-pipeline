@@ -1,0 +1,72 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+
+jobs:
+  dbt-build:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_USER: tfl_admin
+          POSTGRES_PASSWORD: tfl_admin
+          POSTGRES_DB: tfl
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U tfl_admin"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+
+      - name: Install dbt
+        run: pip install -r dbt/requirements.txt
+
+      - name: Create raw schema fixture
+        # CI has no live ingestion, so this creates the empty raw.* tables
+        # dbt's staging models read from. dbt build still validates that
+        # every model compiles, runs, and all schema/custom tests pass
+        # against a fresh, empty database - the same check a real PR needs.
+        run: |
+          python -c "
+          import psycopg2
+          conn = psycopg2.connect('postgresql://tfl_admin:tfl_admin@localhost:5432/tfl')
+          conn.autocommit = True
+          with open('sql/init/01_raw_schema.sql') as f:
+              sql = f.read()
+          with conn.cursor() as cur:
+              cur.execute(sql)
+          "
+
+      - name: dbt build (seed + run + test)
+        working-directory: dbt
+        env:
+          POSTGRES_HOST: localhost
+          POSTGRES_PORT: "5432"
+          POSTGRES_USER: tfl_admin
+          POSTGRES_PASSWORD: tfl_admin
+          POSTGRES_DB: tfl
+        run: dbt build --profiles-dir .
+
+  python-syntax:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.11"
+      - name: Compile-check ingestion and Airflow DAG scripts
+        run: |
+          python -m py_compile ingestion/*.py airflow/dags/*.py streamlit_app/app.py

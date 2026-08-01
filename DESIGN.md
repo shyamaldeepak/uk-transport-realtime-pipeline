@@ -133,7 +133,7 @@ pass against live data.
 | 2 | Airflow DAG polling every ~2 min, short backfill | 0.5 day |
 | 3 | dbt staging + intermediate + marts, schema tests — **done**, orchestrated by the `dbt_transform` DAG every 10 min | 1–1.5 days |
 | 4 | ~~dbt docs~~ (`dbt docs generate/serve` works, see README) + `mart_station_reliability` — **done** | 0.5 day |
-| 5 *(stretch)* | ~~Streamlit dashboard~~ (done, pulled forward, now reads `marts` — see `streamlit_app/`); remaining: GitHub Actions CI | 0.5 day |
+| 5 *(stretch)* | ~~Streamlit dashboard~~ (done, pulled forward, now reads `marts`); ~~GitHub Actions CI~~ (done — `.github/workflows/ci.yml` runs `dbt build` against a fresh Postgres on every push/PR) — **v1 roadmap fully complete** | 0.5 day |
 | 6 *(stretch/v2)* | Swap polling for Kafka streaming, add National Rail feed, deploy to cloud (e.g. free-tier Postgres on Neon/Supabase + a small VM for Airflow) | open-ended |
 
 ## 9. Why this is a strong portfolio project

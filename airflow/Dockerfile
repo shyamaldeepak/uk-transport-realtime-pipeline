@@ -5,5 +5,8 @@ FROM apache/airflow:2.9.3-python3.11
 COPY ingestion/requirements.txt /tmp/ingestion-requirements.txt
 RUN pip install --no-cache-dir -r /tmp/ingestion-requirements.txt
 
+COPY dbt/requirements.txt /tmp/dbt-requirements.txt
+RUN pip install --no-cache-dir -r /tmp/dbt-requirements.txt
+
 COPY ingestion /opt/airflow/ingestion
 ENV PYTHONPATH="/opt/airflow/ingestion:${PYTHONPATH}"

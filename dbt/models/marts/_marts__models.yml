@@ -1,0 +1,50 @@
+version: 2
+
+models:
+  - name: dim_stations
+    description: One row per station we track. From the stations_reference seed.
+    columns:
+      - name: naptan_id
+        tests: [not_null, unique]
+
+  - name: dim_lines
+    description: One row per line seen in the data.
+    columns:
+      - name: line_id
+        tests: [not_null, unique]
+
+  - name: fct_arrivals
+    description: One row per predicted arrival, from each station's most recent poll.
+    columns:
+      - name: station_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_stations')
+              field: naptan_id
+      - name: line_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_lines')
+              field: line_id
+
+  - name: fct_disruptions
+    description: One row per line currently not in "Good Service" state.
+    columns:
+      - name: line_id
+        tests:
+          - not_null
+          - relationships:
+              to: ref('dim_lines')
+              field: line_id
+      - name: status_description
+        tests: [not_null]
+
+  - name: mart_station_reliability
+    description: Daily rollup per station/line — average predicted wait and disruption count.
+    columns:
+      - name: station_id
+        tests: [not_null]
+      - name: line_id
+        tests: [not_null]

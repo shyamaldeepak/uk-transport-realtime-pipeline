@@ -1,0 +1,21 @@
+version: 2
+
+sources:
+  - name: raw
+    description: Raw TfL API responses, landed as JSONB exactly as received.
+    schema: raw
+    tables:
+      - name: tfl_arrivals
+        description: One row per polling call; payload is a JSON array of live arrival predictions for one station.
+        columns:
+          - name: id
+            tests: [unique, not_null]
+          - name: stop_point_id
+            tests: [not_null]
+      - name: tfl_line_status
+        description: One row per polling call; payload is a single line object including its lineStatuses array.
+        columns:
+          - name: id
+            tests: [unique, not_null]
+          - name: line_id
+            tests: [not_null]

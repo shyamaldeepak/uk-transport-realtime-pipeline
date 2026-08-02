@@ -16,6 +16,7 @@ DEFAULT_LINES = [
     "central",
     "circle",
     "district",
+    "hammersmith-city",
     "jubilee",
     "metropolitan",
     "northern",

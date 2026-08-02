@@ -60,7 +60,7 @@ jobs:
           POSTGRES_DB: tfl
         run: dbt build --profiles-dir .
 
-  python-syntax:
+  python-checks:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
@@ -70,3 +70,8 @@ jobs:
       - name: Compile-check ingestion and Airflow DAG scripts
         run: |
           python -m py_compile ingestion/*.py airflow/dags/*.py streamlit_app/app.py
+      - name: Install ingestion dependencies (+ pytest)
+        run: pip install -r ingestion/requirements-dev.txt
+      - name: Run ingestion unit tests
+        working-directory: ingestion
+        run: pytest tests/ -v

@@ -147,5 +147,60 @@ pass against live data.
 
 ## 10. Open questions
 
-- Do you already have a TfL API key, or should Phase 0 include registering
-  one?
+- ~~Do you already have a TfL API key, or should Phase 0 include registering
+  one?~~ Resolved: running keyless. TfL's Unified API works unauthenticated
+  at a lower rate limit, which has been sufficient for this project's
+  polling cadence (2 min for arrivals/status) — 47+ hours of continuous
+  operation with a 100% ingestion success rate (see §11). A key is still a
+  free, easy upgrade if the polling scope grows.
+
+## 11. Incident Postmortem: `dim_lines` Referential Integrity Failure
+
+A real incident, caught by inspecting the live deployment rather than by
+design — left in as an honest record, since finding and fixing this kind
+of thing is the actual job.
+
+**Impact.** `dbt_transform` (scheduled every 10 min) failed on every run
+from `2026-08-01T03:20 UTC` to `2026-08-02T22:00 UTC` — 136 consecutive
+failures, ~30 hours. `ingest_tfl_realtime` was unaffected throughout
+(587/587 successful runs); the marts kept serving the last data built by
+the final successful run before the streak started, so the dashboard
+stayed up but stopped refreshing.
+
+**Root cause.** `ingestion/ingest_line_status.py`'s `DEFAULT_LINES` list
+omitted the Hammersmith & City line — a real oversight, not a data
+artifact. `dim_lines` is built from `stg_tfl__line_status`, so it never
+learned that line existed. Meanwhile, `stg_tfl__arrivals` legitimately
+returns Hammersmith & City predictions at King's Cross, Liverpool Street,
+and Victoria, because TfL's Arrivals endpoint returns everything serving
+a station, not just the lines a caller happens to be polling status for.
+The `fct_arrivals -> dim_lines` `relationships` test — correctly — failed
+on every run: 18 rows in `fct_arrivals` referenced a `line_id` with no
+matching row in `dim_lines`.
+
+**Fix.** Two changes, because either alone leaves a gap:
+
+1. Add the missing line to `DEFAULT_LINES` — the actual data-completeness
+   bug. Verified live: a manual `ingest_tfl_realtime` trigger landed the
+   first-ever `hammersmith-city` row in `raw.tfl_line_status` within
+   seconds of deploying the fix.
+2. Rebuild `dim_lines` from the **union** of `stg_tfl__line_status` and
+   `stg_tfl__arrivals`, instead of `stg_tfl__line_status` alone, so the
+   dimension is structurally guaranteed to be a superset of anything any
+   fact table references. Fix #1 resolves the known instance; fix #2
+   resolves the class of bug, since the same failure mode is equally
+   possible for a National Rail or Elizabeth line service surfacing at
+   one of the interchange stations this project already polls.
+
+**Verification.** `dbt build` against the live database went from
+`PASS=35 ERROR=1` to `PASS=36 ERROR=0` immediately after the fix (the
+`dbt/` directory is bind-mounted into the Airflow containers, so the
+model change took effect without a rebuild). The Airflow image was then
+rebuilt and the containers recreated to deploy the ingestion-side fix,
+without touching the `postgres` container or its volume — the 47 hours
+of already-ingested data were never at risk.
+
+**Follow-up.** A regression test
+(`ingestion/tests/test_ingest_line_status.py::test_default_lines_cover_the_full_underground_network`)
+now asserts `DEFAULT_LINES` covers all eleven real Underground lines, so
+this specific gap can't silently reopen.

@@ -1,5 +1,7 @@
 # Real-Time UK Transport Data Pipeline (TfL)
 
+[![CI](https://github.com/shyamaldeepak/uk-transport-realtime-pipeline/actions/workflows/ci.yml/badge.svg)](https://github.com/shyamaldeepak/uk-transport-realtime-pipeline/actions/workflows/ci.yml)
+
 ## What this is
 
 This project automatically collects **live London Underground data** —
@@ -41,7 +43,11 @@ flowchart LR
 | Data modeling | dbt transformation layer (raw → clean tables) | Done — 26 tests passing, runs every 10 min |
 | Reporting | Streamlit dashboard | Done — reads the dbt marts |
 
-Full technical architecture and roadmap: [DESIGN.md](DESIGN.md).
+Full technical architecture and roadmap: [DESIGN.md](DESIGN.md). A full written
+thesis — architecture, data model, testing strategy, a live-deployment
+results section, and a complete incident case study — is at
+[docs/THESIS.docx](docs/THESIS.docx); a guided walkthrough covering the same
+ground is at [docs/UK_Transport_Pipeline_Guide.docx](docs/UK_Transport_Pipeline_Guide.docx).
 
 ## Tech stack
 
@@ -171,8 +177,24 @@ dbt build --profiles-dir .     # seed + run + test, all in one
 dbt docs generate --profiles-dir . && dbt docs serve --profiles-dir .
 ```
 
+### Testing
+
+- **dbt**: 26 schema/custom tests (`not_null`, `unique`, `relationships`,
+  `accepted_values`, plus a singular test) run on every `dbt build` —
+  10 on the raw sources/staging layer, 16 on the marts layer.
+- **Python**: `ingestion/tests/` unit-tests the TfL client and the
+  env-var configuration parsing (`pytest ingestion/tests/`) — no network
+  or database needed, runs in well under a second.
+- **CI**: GitHub Actions runs both suites — `dbt build` against a fresh
+  Postgres, and the pytest suite — on every push/PR (see badge above).
+
 ### Next steps
 
-The v1 roadmap is complete — see [DESIGN.md § Roadmap](DESIGN.md#8-roadmap)
-for the optional stretch goals (CI, Kafka-based streaming, cloud
-deployment) that were deliberately left out of this version.
+The v1 roadmap is complete (data collection, orchestration, transformation,
+testing, reporting, and CI) — see [DESIGN.md § Roadmap](DESIGN.md#8-roadmap)
+for the optional v2 stretch goals (Kafka-based streaming, a National Rail
+feed, cloud deployment) that were deliberately left out of this version.
+
+## License
+
+MIT — see [LICENSE](LICENSE).

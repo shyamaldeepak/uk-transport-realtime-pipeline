@@ -43,7 +43,11 @@ flowchart LR
 | Data modeling | dbt transformation layer (raw → clean tables) | Done — 26 tests passing, runs every 10 min |
 | Reporting | Streamlit dashboard | Done — reads the dbt marts |
 
-Full technical architecture and roadmap: [DESIGN.md](DESIGN.md).
+Full technical architecture and roadmap: [DESIGN.md](DESIGN.md). A full written
+thesis — architecture, data model, testing strategy, a live-deployment
+results section, and a complete incident case study — is at
+[docs/THESIS.docx](docs/THESIS.docx); a guided walkthrough covering the same
+ground is at [docs/UK_Transport_Pipeline_Guide.docx](docs/UK_Transport_Pipeline_Guide.docx).
 
 ## Tech stack
 
